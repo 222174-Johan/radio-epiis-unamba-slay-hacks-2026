@@ -1,0 +1,38 @@
+node_modules
+dist
+.astro
+.env
+_sync
+sync*.tgz
+sync*.md5
+subidas
+public/audio/libre
+public/audio/jamendo
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+!.env.template
+
+# Private keys
+*.pem
+*.key
+*.p12
+*.pfx
+*.ppk
+
+# Logs and local credentials
+*.log
+credentials/
+secrets/
+
+# Generated database exports
+/database/seed.sql
+/database/g1_radio.sql
+
+# Multimedia pending redistribution authorization
+/public/audio/
+/public/img/
+/public/iconos/
+/public/favicon.svg

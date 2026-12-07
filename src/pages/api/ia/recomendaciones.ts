@@ -1,0 +1,174 @@
+import { seguro, json, error, cuerpo } from '../../../lib/http';
+import { sql, uno } from '../../../lib/db';
+import { programaEn } from '../../../lib/radio';
+import { rankCandidates } from '../../../lib/recommender.mjs';
+import { GeminiApiError, recommendWithGemini } from '../../../lib/gemini.mjs';
+
+export const POST = seguro(async ({ request, locals }) => {
+  if (!locals.usuario) return error(401, 'Inicia sesion para utilizar Radio EPIIS AI.');
+
+  const body = await cuerpo<{
+    solicitud?: string;
+    genero?: string;
+    evitar_recientes?: boolean;
+    limite?: number;
+  }>(request);
+
+  const solicitud = String(body.solicitud ?? '').trim().slice(0, 500);
+  if (solicitud.length < 8) return error(400, 'Describe brevemente que seleccion musical necesitas.');
+
+  const genero = String(body.genero ?? '').trim().slice(0, 50);
+  const limite = Math.min(8, Math.max(3, Number(body.limite ?? 8) || 8));
+  const evitarRecientes = body.evitar_recientes !== false;
+  const apiKey = process.env.GEMINI_API_KEY;
+  const model = process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite';
+  if (!apiKey) return error(503, 'Gemini no esta configurado.', 'Configura GEMINI_API_KEY en el entorno del servicio app y recrea solamente ese contenedor.');
+
+  const started = Date.now();
+  const programa = await programaEn(Date.now());
+  const listaId = programa?.lista_id ?? (await uno<{ id: number }>(
+    'SELECT id FROM listas WHERE activa = 1 ORDER BY hora_ini LIMIT 1'
+  ))?.id ?? null;
+  const lista = listaId ? await uno<{ nombre: string }>('SELECT nombre FROM listas WHERE id = ?', [listaId]) : null;
+
+  const canciones = await sql<any>(`
+    SELECT c.id, c.titulo, c.artista_id, a.nombre AS artista, g.nombre AS genero,
+           au.duracion_s AS duracion,
+           COALESCE(e.reproducciones_7d, 0) AS reproducciones_7d,
+           e.ultima_emision,
+           COALESCE(p.pedidos_7d, 0) AS pedidos_7d,
+           CASE WHEN lc.cancion_id IS NULL THEN 0 ELSE 1 END AS en_lista_programa
+      FROM canciones c
+      JOIN artistas a ON a.id = c.artista_id
+      JOIN generos g ON g.id = c.genero_id
+      JOIN audios au ON au.id = c.audio_id
+      LEFT JOIN (
+        SELECT cancion_id, COUNT(*) AS reproducciones_7d, MAX(inicio) AS ultima_emision
+          FROM emisiones
+         WHERE tipo = 'cancion' AND cancion_id IS NOT NULL
+           AND inicio >= UTC_TIMESTAMP() - INTERVAL 7 DAY
+         GROUP BY cancion_id
+      ) e ON e.cancion_id = c.id
+      LEFT JOIN (
+        SELECT cancion_id, COUNT(*) AS pedidos_7d
+          FROM pedidos
+         WHERE cancion_id IS NOT NULL AND creado >= UTC_TIMESTAMP() - INTERVAL 7 DAY
+         GROUP BY cancion_id
+      ) p ON p.cancion_id = c.id
+      LEFT JOIN lista_canciones lc ON lc.cancion_id = c.id AND lc.lista_id = ?
+     WHERE c.activa = 1 AND g.nombre <> 'Jingles'
+     ORDER BY c.id
+     LIMIT 1000
+  `, [listaId ?? 0]);
+
+  const artistas = await sql<{ artista_id: number }>(`
+    SELECT DISTINCT c.artista_id
+      FROM emisiones e JOIN canciones c ON c.id = e.cancion_id
+     WHERE e.tipo = 'cancion' AND e.inicio >= UTC_TIMESTAMP() - INTERVAL 60 MINUTE
+  `);
+
+  const generoNormalizado = (v: unknown) => String(v ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().toLocaleLowerCase('es');
+  const cancionesFiltradas = genero
+    ? canciones.filter((c: any) => generoNormalizado(c.genero) === generoNormalizado(genero))
+    : canciones;
+  const rankingBase = rankCandidates(cancionesFiltradas, {
+    genre: genero,
+    recentArtistIds: artistas.map((a) => a.artista_id),
+    avoidRecent: evitarRecientes,
+    limit: 20,
+  });
+
+  const candidatos = rankingBase.map((c: any) => ({
+    id: Number(c.id),
+    titulo: String(c.titulo),
+    artista: String(c.artista),
+    genero: String(c.genero),
+    duracion_segundos: Number(c.duracion ?? 0),
+    reproducciones_7d: Number(c.reproducciones_7d ?? 0),
+    pedidos_7d: Number(c.pedidos_7d ?? 0),
+    en_lista_programa: Number(c.en_lista_programa ?? 0) === 1,
+    horas_desde_emision: c.horas_desde_emision,
+    puntuacion_base: Number(c.puntuacion ?? 0),
+  }));
+
+  if (!candidatos.length) {
+    return error(409, 'No hay canciones candidatas con las restricciones actuales.', 'Desactiva la opcion de evitar canciones emitidas en las ultimas dos horas o cambia el genero.');
+  }
+
+  const contexto = {
+    programa: programa?.nombre ?? 'AutoDJ',
+    lista: lista?.nombre ?? null,
+    genero_solicitado: genero || null,
+    evitar_canciones_ultimas_2h: evitarRecientes,
+    ventana_de_rotacion_dias: 7,
+    ventana_de_artista_minutos: 60,
+  };
+
+  try {
+    const ai = await recommendWithGemini({
+      apiKey,
+      model,
+      solicitud,
+      contexto,
+      candidatos,
+      limite,
+    });
+
+    const porId = new Map(candidatos.map((c) => [c.id, c]));
+    const vistos = new Set<number>();
+    const items = ai.parsed.recomendaciones
+      .filter((r: any) => Number.isInteger(Number(r.cancion_id)) && porId.has(Number(r.cancion_id)))
+      .filter((r: any) => !vistos.has(Number(r.cancion_id)) && (vistos.add(Number(r.cancion_id)), true))
+      .slice(0, limite)
+      .map((r: any) => {
+        const c = porId.get(Number(r.cancion_id))!;
+        return {
+          ...c,
+          motivo: String(r.motivo ?? '').slice(0, 260),
+          afinidad_gemini: Math.max(0, Math.min(100, Math.round(Number(r.afinidad) || 0))),
+        };
+      })
+      .filter((r: any) => r.motivo.length > 0);
+
+    if (!items.length) throw new GeminiApiError('Gemini no selecciono IDs validos de la biblioteca enviada.', 502, 'NO_VALID_SONG_IDS');
+
+    const elapsed = Date.now() - started;
+    const usage = ai.usage ?? {};
+    console.info(JSON.stringify({
+      event: 'radio_epiis.gemini_recommendations',
+      provider: 'Google Gemini API',
+      model,
+      elapsed_ms: elapsed,
+      candidates: candidatos.length,
+      recommendations: items.length,
+      input_tokens: usage.total_input_tokens ?? null,
+      output_tokens: usage.total_output_tokens ?? null,
+      status: 'ok',
+    }));
+
+    return json({
+      proveedor: 'Google Gemini API',
+      modelo: model,
+      interfaz: 'Interactions API',
+      latencia_ms: elapsed,
+      contexto,
+      resumen: String(ai.parsed.resumen ?? '').slice(0, 500),
+      introduccion: String(ai.parsed.introduccion ?? '').slice(0, 500),
+      total_candidatas: candidatos.length,
+      total_recomendadas: items.length,
+      tokens: {
+        entrada: usage.total_input_tokens ?? null,
+        salida: usage.total_output_tokens ?? null,
+        total: usage.total_tokens ?? null,
+      },
+      aviso_datos: 'La instalacion inicial contiene historial sintetico de demostracion. Las metricas de rotacion y pedidos deben interpretarse como datos de prueba hasta acumular emisiones reales.',
+      items,
+    });
+  } catch (e: any) {
+    if (e instanceof GeminiApiError) {
+      console.error(JSON.stringify({ event: 'radio_epiis.gemini_error', model, provider_code: e.providerCode, status: e.status }));
+      return error(e.status, 'No se pudo completar la recomendacion con Gemini.', e.message);
+    }
+    throw e;
+  }
+});

@@ -1,0 +1,77 @@
+services:
+  db:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${DB_PASSWORD:?DB_PASSWORD faltante}
+      MYSQL_DATABASE: g1_radio
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - mysqladmin ping -h 127.0.0.1 -uroot -p"$${MYSQL_ROOT_PASSWORD}" --silent
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    networks:
+      - radio
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      GEMINI_API_KEY: ${GEMINI_API_KEY:?GEMINI_API_KEY faltante}
+      GEMINI_MODEL: ${GEMINI_MODEL:?GEMINI_MODEL faltante}
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_USER: root
+      DB_PASSWORD: ${DB_PASSWORD:?}
+      DB_NAME: g1_radio
+      PORT: 4321
+      API_PORT: 3001
+      HOST: 0.0.0.0
+      SUBIDAS: "no"
+      AVISAR_TUNEL: "no"
+      RADIO_ADMIN_PASSWORD: ${RADIO_ADMIN_PASSWORD:?}
+      RADIO_OPERATOR_PASSWORD: ${RADIO_OPERATOR_PASSWORD:?}
+    networks:
+      - radio
+
+  web:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    expose:
+      - "80"
+    volumes:
+      - ./deploy/nginx.conf:/etc/nginx/conf.d/default.conf:ro
+    depends_on:
+      - app
+    networks:
+      - radio
+
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - web
+    networks: [radio]
+
+volumes:
+  mysql_data:
+  caddy_data:
+  caddy_config:
+
+networks:
+  radio:

@@ -1,0 +1,26 @@
+{
+    "source":  "comparacion-gemini-20261207T001221Z.jsonl",
+    "model":  "gemini-3.5-flash-lite",
+    "date_utc":  "2026-12-07T00:16:43.880Z",
+    "baseline":  {
+                     "cases":  20,
+                     "passed":  15,
+                     "failed":  5,
+                     "compliance_pct":  75,
+                     "mean_ms":  1.209,
+                     "p95_ms":  1.604
+                 },
+    "gemini":  {
+                   "cases":  20,
+                   "passed":  19,
+                   "failed":  1,
+                   "compliance_pct":  95,
+                   "mean_ms":  1688.219,
+                   "p95_ms":  1837.74,
+                   "input_tokens":  47121,
+                   "output_tokens":  9154,
+                   "estimated_api_cost_usd":  0.0370213,
+                   "cases_with_cost":  19
+               },
+    "limitation":  "Operational compliance on synthetic demonstration data; estimated cost is not an invoice."
+}

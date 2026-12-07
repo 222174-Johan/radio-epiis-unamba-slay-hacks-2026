@@ -1,0 +1,177 @@
+---
+import App from '../layouts/App.astro';
+import { sql } from '../lib/db';
+const generos = await sql<{ nombre: string; n: number }>(
+  "SELECT g.nombre, COUNT(c.id) AS n FROM generos g JOIN canciones c ON c.genero_id = g.id WHERE c.activa = 1 AND g.nombre <> 'Jingles' GROUP BY g.id ORDER BY g.nombre"
+);
+---
+<App title="Radio EPIIS AI" active="IA">
+  <div class="flex min-w-0 flex-col gap-4" data-niveles="intermedio avanzado">
+    <section class="card flex flex-col gap-3.5">
+      <div class="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p class="label">Copiloto inteligente de programacion radial</p>
+          <h1 class="mt-1 font-display text-[22px] leading-7 font-semibold text-hi">Radio EPIIS AI</h1>
+          <p class="mt-1 max-w-2xl text-[12.5px] leading-[18px] text-muted">Describe lo que necesita el programa. Gemini analiza candidatas reales de MySQL, explica su seleccion y deja la decision final al locutor.</p>
+        </div>
+        <span class="pill c-aqua">Google Gemini 3.5 Flash-Lite</span>
+      </div>
+      <label class="text-xs font-semibold text-muted" for="ia-solicitud">Que seleccion necesitas?</label>
+      <textarea id="ia-solicitud" class="field min-h-24 w-full" maxlength="500" placeholder="Ej.: prepara una seleccion de huaynos para la tarde, evita repetir artistas recientes y prioriza canciones con pocos minutos de emision...">Prepara una seleccion variada para el programa actual. Evita canciones emitidas en las ultimas dos horas y procura no repetir artistas.</textarea>
+      <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_auto_auto] sm:items-end">
+        <label class="text-xs font-semibold text-muted" for="ia-genero">Genero preferido
+          <select id="ia-genero" class="field mt-1.5 w-full">
+            <option value="">Segun solicitud y programa actual</option>
+            {generos.map((g) => <option value={g.nombre}>{g.nombre} · {g.n}</option>)}
+          </select>
+        </label>
+        <label class="flex min-h-11 items-center gap-2 text-xs text-muted"><input id="ia-evitar" type="checkbox" checked class="h-4 w-4 accent-mint" />Evitar emisiones de las ultimas 2 h</label>
+        <button id="ia-generar" type="button" class="btn-primary h-11 whitespace-nowrap">✦ Consultar Gemini</button>
+      </div>
+      <p id="ia-contexto" class="text-xs leading-4 text-muted" role="status" aria-live="polite">El modelo se ejecuta en el servidor. La clave API nunca se envia al navegador.</p>
+    </section>
+
+    <section class="card flex flex-col gap-3.5">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div><p class="label">Recomendaciones de Gemini</p><p id="ia-resumen" class="mt-1 text-xs text-muted">Describe una seleccion y consulta al modelo.</p></div>
+        <span id="ia-total" class="pill c-mint" hidden></span>
+      </div>
+      <p id="ia-introduccion" class="rounded-xl border border-aqua/25 bg-aqua/[.06] px-3.5 py-3 text-sm leading-5 text-soft" hidden></p>
+      <div id="ia-aviso" class="rounded-xl border border-amber/30 bg-amber/[.07] px-3.5 py-3 text-xs leading-5 text-amber" hidden></div>
+      <ol id="ia-resultados" class="flex flex-col gap-2" aria-live="polite"></ol>
+    </section>
+  </div>
+
+  <aside class="flex min-w-0 flex-col gap-4" data-niveles="intermedio avanzado">
+    <section class="card flex flex-col gap-2.5">
+      <p class="label">Modelo de IA utilizado</p>
+      <h2 class="font-display text-lg font-semibold text-hi">Gemini 3.5 Flash-Lite</h2>
+      <p class="text-xs leading-5 text-muted">Proveedor: Google. API: Gemini Interactions API. Modelo estable identificado por el codigo <code>gemini-3.5-flash-lite</code>.</p>
+      <div class="flex items-center justify-between text-xs text-muted"><span>Modelo generativo externo</span><b class="font-mono text-mint">Google</b></div>
+      <div class="flex items-center justify-between text-xs text-muted"><span>Salida estructurada</span><b class="font-mono text-mint">JSON Schema</b></div>
+      <div class="flex items-center justify-between text-xs text-muted"><span>Persistencia de interacciones</span><b class="font-mono text-mint">Desactivada</b></div>
+    </section>
+    <section class="card flex flex-col gap-2.5">
+      <p class="label">Como trabaja</p>
+      <ol class="list-decimal space-y-2 pl-5 text-[13px] leading-5 text-muted">
+        <li>MySQL entrega canciones activas, genero, lista, rotacion y pedidos agregados.</li>
+        <li>El sistema filtra candidatas y aplica restricciones de seguridad.</li>
+        <li>Gemini elige canciones existentes y justifica cada seleccion.</li>
+        <li>El backend valida los IDs antes de mostrarlos.</li>
+        <li>El locutor aprueba cada cancion antes de enviarla al AutoDJ.</li>
+      </ol>
+    </section>
+    <section class="card flex flex-col gap-2.5">
+      <p class="label">Control y transparencia</p>
+      <p class="text-[13px] leading-5 text-muted">Gemini propone; el locutor decide. Ninguna cancion se agrega automaticamente.</p>
+      <p class="text-xs leading-5 text-muted">Se envia al proveedor solo metadatos musicales y contadores agregados. No se envian nombres, telefonos ni mensajes de oyentes.</p>
+      <p class="text-xs leading-5 text-muted">La instalacion inicial contiene historial sintetico. No debe presentarse como audiencia real.</p>
+    </section>
+  </aside>
+</App>
+
+<script>
+  type Recomendacion = {
+    id: number; titulo: string; artista: string; genero: string;
+    afinidad_gemini: number; motivo: string; reproducciones_7d: number;
+    pedidos_7d: number; puntuacion_base: number;
+  };
+  type Respuesta = {
+    proveedor: string; modelo: string; latencia_ms: number;
+    contexto: { programa: string; lista: string | null; genero_solicitado: string | null };
+    resumen: string; introduccion: string; total_candidatas: number;
+    total_recomendadas: number; aviso_datos: string; items: Recomendacion[];
+  };
+  const boton = document.querySelector<HTMLButtonElement>('#ia-generar')!;
+  const solicitud = document.querySelector<HTMLTextAreaElement>('#ia-solicitud')!;
+  const genero = document.querySelector<HTMLSelectElement>('#ia-genero')!;
+  const evitar = document.querySelector<HTMLInputElement>('#ia-evitar')!;
+  const contexto = document.querySelector<HTMLElement>('#ia-contexto')!;
+  const resumen = document.querySelector<HTMLElement>('#ia-resumen')!;
+  const total = document.querySelector<HTMLElement>('#ia-total')!;
+  const aviso = document.querySelector<HTMLElement>('#ia-aviso')!;
+  const introduccion = document.querySelector<HTMLElement>('#ia-introduccion')!;
+  const resultados = document.querySelector<HTMLOListElement>('#ia-resultados')!;
+
+  const crear = (tag: string, clase: string, texto?: string) => {
+    const e = document.createElement(tag);
+    if (clase) e.className = clase;
+    if (texto !== undefined) e.textContent = texto;
+    return e;
+  };
+
+  async function recomendar() {
+    if (solicitud.value.trim().length < 8) {
+      contexto.textContent = 'Escribe una solicitud de al menos 8 caracteres.';
+      solicitud.focus();
+      return;
+    }
+    boton.disabled = true;
+    boton.textContent = 'Consultando Gemini...';
+    contexto.textContent = 'Consultando Google Gemini y validando las canciones de la biblioteca...';
+    resumen.textContent = 'Gemini esta analizando las candidatas...';
+    resultados.replaceChildren();
+    aviso.hidden = true;
+    introduccion.hidden = true;
+    total.hidden = true;
+    try {
+      const r = await fetch('/api/ia/recomendaciones', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify({ solicitud: solicitud.value.trim(), genero: genero.value, evitar_recientes: evitar.checked, limite: 8 }),
+      });
+      const d = await r.json() as Respuesta & { error?: string; detalle?: string };
+      if (!r.ok) throw new Error(d.detalle || d.error || `Error HTTP ${r.status}`);
+      contexto.textContent = `${d.proveedor} · ${d.modelo} · ${d.latencia_ms} ms · ${d.contexto.programa}${d.contexto.lista ? ` · ${d.contexto.lista}` : ''}`;
+      resumen.textContent = d.resumen || `${d.total_recomendadas} recomendaciones de ${d.total_candidatas} candidatas.`;
+      total.textContent = `${d.total_recomendadas} sugeridas`;
+      total.hidden = false;
+      introduccion.textContent = d.introduccion || '';
+      introduccion.hidden = !d.introduccion;
+      aviso.textContent = d.aviso_datos;
+      aviso.hidden = false;
+      for (const [i, song] of d.items.entries()) {
+        const li = crear('li', 'inner flex flex-col gap-2.5 px-3.5 py-3');
+        const top = crear('div', 'flex flex-wrap items-start justify-between gap-2');
+        const info = crear('div', 'min-w-0 flex-1');
+        info.append(crear('p', 'text-[10px] font-bold tracking-[.12em] text-mint', `GEMINI · RECOMENDACION ${String(i + 1).padStart(2, '0')}`));
+        info.append(crear('h3', 'mt-1 text-[14px] font-bold text-hi', song.titulo));
+        info.append(crear('p', 'text-xs text-muted', `${song.artista} · ${song.genero}`));
+        top.append(info, crear('span', 'pill c-aqua font-mono', `${song.afinidad_gemini}/100 afinidad`));
+        li.append(top);
+        li.append(crear('p', 'text-xs leading-5 text-soft', song.motivo));
+        const foot = crear('div', 'flex flex-wrap items-center justify-between gap-2');
+        foot.append(crear('p', 'text-[11px] text-muted', `${song.reproducciones_7d} emisiones · ${song.pedidos_7d} pedidos (7 dias)`));
+        const add = crear('button', 'btn-ghost !px-3 !py-2 text-xs', '+ Agregar a cola') as HTMLButtonElement;
+        add.type = 'button';
+        add.addEventListener('click', async () => {
+          add.disabled = true;
+          add.textContent = 'Agregando...';
+          try {
+            const response = await fetch('/api/autodj/cola', {
+              method: 'POST', headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ cancion_id: song.id }),
+            });
+            const result = await response.json();
+            if (!response.ok) throw new Error(result.detalle || result.error || 'No se pudo agregar');
+            add.textContent = 'Agregada';
+          } catch (e) {
+            add.disabled = false;
+            add.textContent = '+ Agregar a cola';
+            contexto.textContent = e instanceof Error ? e.message : 'No se pudo agregar la cancion.';
+          }
+        });
+        foot.append(add);
+        li.append(foot);
+        resultados.append(li);
+      }
+    } catch (e) {
+      contexto.textContent = e instanceof Error ? e.message : 'No se pudo consultar Gemini.';
+      resumen.textContent = 'No se pudo completar la recomendacion.';
+    } finally {
+      boton.disabled = false;
+      boton.textContent = 'Consultar Gemini';
+    }
+  }
+  boton.addEventListener('click', recomendar);
+</script>

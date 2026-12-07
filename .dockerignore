@@ -1,0 +1,11 @@
+.git
+.env
+node_modules
+dist
+.astro
+subidas
+database/seed.sql
+*.pem
+*.key
+*.zip
+.env.*

@@ -1,0 +1,24 @@
+radio-epiis-unamba.duckdns.org {
+    log {
+        output file /data/radio-access-cloudwatch.log {
+            mode 0600
+            roll_size 10MiB
+            roll_keep 3
+            roll_keep_for 168h
+        }
+        format filter {
+            wrap json
+            fields {
+                request delete
+                resp_headers delete
+                user_id delete
+                err_trace delete
+                err_id delete
+                error delete
+            }
+        }
+    }
+
+    encode zstd gzip
+    reverse_proxy web:80
+}
